@@ -1,0 +1,701 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Web GIS Kesesuaian Lahan Pisang</title>
+
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.css" />
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <style>
+        body { margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, sans-serif; background-color: #f4f7f6; }
+        #map { width: 100%; height: 100vh; z-index: 1; }
+
+        .bento-panel {
+            position: absolute; z-index: 1000;
+            background: rgba(255,255,255,0.95);
+            backdrop-filter: blur(10px);
+            padding: 18px; border-radius: 16px;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.15);
+            border: 1px solid rgba(255,255,255,0.6);
+            transition: all 0.3s ease;
+        }
+
+        /* ── Kiri ── */
+        .alat-panel    { top: 175px; left: 10px; width: 260px; }
+        .legenda-panel { top: 320px; left: 10px; padding: 16px; width: 260px; }
+
+        /* ── Kanan ── */
+        .analisis-panel {
+            bottom: 20px; /* Sejajar di bawah layar seperti panel statistik */
+            right: 420px; /* 10px (jarak layar) + 330px (lebar statistik) + 20px (spasi antar panel) */
+            width: 330px;
+            display: none;
+            max-height: 60vh; /* Mengikuti tinggi maksimal panel statistik */
+            overflow-y: auto;
+            animation: slideUp 0.4s forwards; /* Animasi muncul yang mulus dari bawah */
+        }
+
+        /* ── Dashboard Statistik (Bawah-Kanan) ── */
+        .statistik-panel {
+            bottom: 20px; right: 10px; width: 330px;
+            max-height: 45vh; /* PERBAIKAN: Dibatasi maksimal 45% tinggi layar */
+            overflow-y: auto;
+        }
+
+        /* ── Info Klik (Bawah-Tengah) ── */
+        .info-detail-panel {
+            bottom: 20px; left: 320px; width: 340px;
+            max-height: 50vh; overflow-y: auto;
+            display: none;
+            animation: slideUp 0.4s forwards;
+        }
+
+        @keyframes slideUp {
+            from { transform: translateY(20px); opacity: 0; }
+            to   { transform: translateY(0);    opacity: 1; }
+        }
+
+        h3, h4 { margin-top: 0; margin-bottom: 12px; color: #2c3e50; }
+
+        .btn-utama {
+            width: 100%; padding: 11px;
+            background: #28a745; color: white;
+            border: none; border-radius: 10px;
+            font-weight: bold; cursor: pointer;
+            transition: 0.2s;
+        }
+        .btn-utama:hover { background: #218838; transform: translateY(-2px); }
+
+        .btn-tutup {
+            width: 100%; padding: 9px; margin-top: 12px;
+            background: #e9ecef; color: #495057;
+            border: none; border-radius: 8px;
+            cursor: pointer; font-weight: bold;
+        }
+        .btn-tutup:hover { background: #dee2e6; }
+
+        .baris-data {
+            display: flex; justify-content: space-between;
+            padding: 7px 0; border-bottom: 1px solid #eee; font-size: 13px;
+        }
+        .baris-data:last-child { border-bottom: none; }
+        .label-data { color: #6c757d; font-weight: 600; }
+        .nilai-data  { font-weight: bold; color: #212529; text-align: right; max-width: 60%; word-wrap: break-word; }
+
+        .ikon-legenda {
+            width: 16px; height: 16px; display: inline-block;
+            margin-right: 8px; border-radius: 4px;
+            border: 1px solid #aaa; vertical-align: middle;
+        }
+        .item-legenda {
+            display: flex; align-items: center;
+            margin-bottom: 7px; font-size: 12px; color: #333; font-weight: 500;
+        }
+
+        .legenda-grup-judul {
+            font-size: 11px; font-weight: 700; color: #555;
+            margin: 10px 0 5px; text-transform: uppercase; letter-spacing: 0.5px;
+        }
+
+        .custom-tooltip {
+            background: rgba(30, 30, 46, 0.95) !important;
+            color: #cdd6f4 !important;
+            border: 1px solid #28a745 !important;
+            border-radius: 8px !important;
+            padding: 8px 12px !important;
+            font-size: 12px !important;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.3) !important;
+            font-family: 'Segoe UI', Tahoma, Geneva, sans-serif;
+        }
+    </style>
+</head>
+<body>
+
+<div id="map"></div>
+
+<div class="bento-panel alat-panel">
+    <h3>⚙️ Alat Analisis</h3>
+    <button id="btn-rekomendasi" class="btn-utama" onclick="tampilkanRekomendasi()">
+        🔍 Cari Rekomendasi Lahan
+    </button>
+    <button id="btn-alih-fungsi" class="btn-utama" style="margin-top:10px; background:#f39c12;" onclick="tampilkanAlihFungsi()">
+        🔄 Potensi Alih Fungsi
+    </button>
+</div>
+
+<div class="bento-panel legenda-panel" id="legenda-panel">
+    <h4 style="text-align:center; border-bottom:2px solid #28a745; padding-bottom:8px;">🗂️ Legenda Layer</h4>
+
+    <div class="legenda-grup-judul">🍌 Kesesuaian Lahan</div>
+    <div class="item-legenda"><i class="ikon-legenda" style="background:#2ecc71;"></i> S1 – Sangat Sesuai</div>
+    <div class="item-legenda"><i class="ikon-legenda" style="background:#f1c40f;"></i> S2 – Sesuai</div>
+    <div class="item-legenda"><i class="ikon-legenda" style="background:#e67e22;"></i> S3 – Sesuai Bersyarat</div>
+    <div class="item-legenda"><i class="ikon-legenda" style="background:#e74c3c;"></i> N – Tidak Sesuai</div>
+
+    <hr style="border:0.5px dashed #ccc; margin:10px 0;">
+
+    <div class="legenda-grup-judul">🌧️ Curah Hujan</div>
+    <div class="item-legenda"><i class="ikon-legenda" style="background:#a8dadc;"></i> Rendah</div>
+    <div class="item-legenda"><i class="ikon-legenda" style="background:#457b9d;"></i> Sedang</div>
+    <div class="item-legenda"><i class="ikon-legenda" style="background:#1d3557;"></i> Tinggi</div>
+
+    <hr style="border:0.5px dashed #ccc; margin:10px 0;">
+
+    <div class="legenda-grup-judul">⛰️ Kemiringan Lereng</div>
+    <div class="item-legenda"><i class="ikon-legenda" style="background:#ffffcc;"></i> 0 – 8 % (Datar)</div>
+    <div class="item-legenda"><i class="ikon-legenda" style="background:#fd8d3c;"></i> 8 – 15 % (Landai)</div>
+    <div class="item-legenda"><i class="ikon-legenda" style="background:#f03b20;"></i> 15 – 25 % (Agak Curam)</div>
+    <div class="item-legenda"><i class="ikon-legenda" style="background:#bd0026;"></i> > 25 % (Curam)</div>
+
+    <hr style="border:0.5px dashed #ccc; margin:10px 0;">
+
+    <div class="legenda-grup-judul">🗺️ Pola Ruang</div>
+    <div class="item-legenda"><i class="ikon-legenda" style="background:#d4e6a5;"></i> Pertanian</div>
+    <div class="item-legenda"><i class="ikon-legenda" style="background:#74b72e;"></i> Perkebunan</div>
+    <div class="item-legenda"><i class="ikon-legenda" style="background:#aad4e6;"></i> Permukiman</div>
+    <div class="item-legenda"><i class="ikon-legenda" style="background:#4d8c57;"></i> Kawasan Lindung</div>
+    <div class="item-legenda"><i class="ikon-legenda" style="background:#b0b0b0;"></i> Lainnya</div>
+
+    <hr style="border:0.5px dashed #ccc; margin:10px 0;">
+
+    <div class="item-legenda">
+        <i class="ikon-legenda" style="background:#ffff00; border:2px solid #000;"></i>
+        <b>🌟 Rekomendasi Lahan</b>
+    </div>
+</div>
+
+<div id="panel-analisis-luas" class="bento-panel analisis-panel">
+    <h4>📐 Analisis Area Terpilih</h4>
+    <div id="hasil-analisis"></div>
+    <div style="position:relative; height:150px; width:100%; margin:15px 0;">
+        <canvas id="grafikLuas"></canvas>
+    </div>
+    <div id="tempat-tombol-csv"></div>
+    <button class="btn-tutup" onclick="document.getElementById('panel-analisis-luas').style.display='none'">Tutup</button>
+</div>
+
+<div id="panel-statistik" class="bento-panel statistik-panel">
+    <h4 style="border-bottom:2px solid #17a2b8; padding-bottom:8px;">📊 Statistik Kesesuaian Lahan</h4>
+    <div id="tabel-statistik"><i style="color:#888;">Memuat data...</i></div>
+    <div style="position:relative; height:180px; width:100%; margin-top:12px;">
+        <canvas id="grafikStatistik"></canvas>
+    </div>
+</div>
+
+<div id="panel-info-detail" class="bento-panel info-detail-panel">
+    <h3 id="info-judul">📍 Informasi Lokasi</h3>
+    <div id="info-konten">Klik sembarang titik di peta.</div>
+    <button class="btn-tutup" onclick="document.getElementById('panel-info-detail').style.display='none'">Tutup Panel</button>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.js"></script>
+
+<script>
+// 1. INISIALISASI PETA
+var map = L.map('map', { zoomControl: false }).setView([-4.4, 119.7], 10);
+
+var osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; OpenStreetMap'
+}).addTo(map);
+
+var layerControl = L.control.layers({"Peta Dasar": osm}, {}, { position: 'topright' }).addTo(map);
+
+var drawnItems = new L.FeatureGroup();
+map.addLayer(drawnItems);
+
+var drawControl = new L.Control.Draw({
+    position: 'topleft',
+    draw: { polyline: false, polygon: true, circle: false, rectangle: false, marker: false, circlemarker: false },
+    edit: { featureGroup: drawnItems, edit: false, remove: true }
+});
+map.addControl(drawControl);
+
+L.control.zoom({ position: 'topleft' }).addTo(map);
+
+// 2. HELPER: cari data dari objek properties
+const cariData = (obj, kataKunci) => {
+    if (!obj) return "-";
+    let lower = {};
+    for (let k in obj) lower[k.toLowerCase()] = obj[k];
+    for (let kata of kataKunci) {
+        let v = lower[kata.toLowerCase()];
+        if (v !== undefined && v !== null && v !== '') return v;
+    }
+    return "-";
+};
+
+// 3. LOGIKA WARNA DINAMIS TIAP LAYER
+
+function warnaKesesuaian(kelas) {
+    if (!kelas) return '#cccccc';
+    let k = kelas.toUpperCase();
+    if (k.includes('S1')) return '#2ecc71';
+    if (k.includes('S2')) return '#f1c40f';
+    if (k.includes('S3')) return '#e67e22';
+    if (k.includes('N'))  return '#e74c3c';
+    return '#cccccc';
+}
+
+function warnaCurahHujan(props) {
+    let raw = cariData(props, ['kelas', 'keterangan', 'curah_hujan', 'ch']).toString().toLowerCase();
+    
+    // Jika data berupa teks standar
+    if (raw.includes('tinggi'))  return '#1d3557';
+    if (raw.includes('sedang'))  return '#457b9d';
+    if (raw.includes('rendah'))  return '#a8dadc';
+    
+    // Perbaikan: Ekstrak rentang angka (misal "2400-2500")
+    let match = raw.match(/\d+/);
+    if (match) {
+        let val = parseInt(match[0]);
+        if (val > 2500) return '#1d3557'; // Tinggi
+        if (val >= 1500) return '#457b9d'; // Sedang
+        return '#a8dadc'; // Rendah
+    }
+    return '#cce5ff';
+}
+
+function warnaKemiringan(props) {
+    let km = cariData(props, ['kl', 'kemiringan', 'lereng', 'slope', 'kelas', 'keterangan', 'gridcode', 'grid_code', 'value']);
+    
+    // Jaring pengaman: Cari nilai yang BUKAN null dan BUKAN id
+    if (km === "-") {
+        for (let key in props) {
+            let k = key.toLowerCase();
+            if (!['id', 'gid', 'luas', 'objectid'].includes(k) && props[key] !== null) {
+                km = props[key];
+                break;
+            }
+        }
+    }
+    
+    // Jika masih kosong/error, berikan warna default
+    if (!km || km === "-") return '#ffcc99'; 
+
+    let raw = km.toString().toLowerCase();
+    
+    if (raw.includes('datar') || raw.includes('0-8') || raw.includes('0 - 8')) return '#ffffcc';
+    if (raw.includes('landai') || raw.includes('8-15') || raw.includes('8 - 15')) return '#fd8d3c';
+    if (raw.includes('agak') || raw.includes('15-25') || raw.includes('15 - 25')) return '#f03b20';
+    if (raw.includes('curam') || raw.includes('>25') || raw.includes('> 25')) return '#bd0026';
+    
+    let match = raw.match(/\d+(\.\d+)?/);
+    if (match) {
+        let val = parseFloat(match[0]);
+        if (val <= 8) return '#ffffcc';
+        if (val <= 15) return '#fd8d3c';
+        if (val <= 25) return '#f03b20';
+        return '#bd0026';
+    }
+    return '#ffcc99';
+}
+
+function warnaPolaruang(props) {
+    let zona = cariData(props, ['namobj', 'zona', 'pola_ruang', 'remark']).toString().toLowerCase();
+    if (zona.includes('perkebunan')) return '#74b72e';
+    if (zona.includes('pertanian'))  return '#d4e6a5';
+    if (zona.includes('permukiman')) return '#aad4e6';
+    if (zona.includes('lindung') || zona.includes('hutan')) return '#4d8c57';
+    
+    // Perbaikan: Jika zona lainnya (misal: Sempadan Pantai), beri warna acak pastel menggunakan Hash
+    const colors = ['#f4a261', '#e76f51', '#2a9d8f', '#e9c46a', '#8ab17d'];
+    let hash = 0;
+    for (let i = 0; i < zona.length; i++) hash = zona.charCodeAt(i) + ((hash << 5) - hash);
+    return colors[Math.abs(hash) % colors.length];
+}
+
+// Perbaikan: Warna berbeda-beda untuk tiap desa/kecamatan (Hashing String)
+function warnaWilayah(props) {
+    let nama = cariData(props, ['desa','kelurahan','wadmkd','namobj']).toString().toLowerCase();
+    if (nama === '-') return 'transparent'; // Biarkan transparan jika tidak terdeteksi
+    
+    const palette = ['#ffadad', '#ffd6a5', '#fdffb6', '#caffbf', '#9bf6ff', '#a0c4ff', '#bdb2ff', '#ffc6ff', '#e4c1f9'];
+    let hash = 0;
+    for (let i = 0; i < nama.length; i++) {
+        hash = nama.charCodeAt(i) + ((hash << 5) - hash);
+    }
+    return palette[Math.abs(hash) % palette.length];
+}
+
+// 4. TOOLTIP TIAP LAYER
+function buatTeksTooltip(namaLayer, props) {
+    if (namaLayer === 'wilayah') {
+        return `<b>📍 Wilayah Administrasi</b><br>Desa: ${cariData(props, ['desa','kelurahan','wadmkd','namobj'])}<br>Kecamatan: ${cariData(props, ['kecamatan','wadmkc','wadmkk'])}`;
+    }
+    if (namaLayer === 'curah_hujan') {
+        return `<b>🌧️ Data Curah Hujan</b><br>Keterangan: ${cariData(props, ['curah_hujan','ch','kelas','keterangan'])}`;
+    }
+    if (namaLayer === 'kemiringan') {
+        let km = cariData(props, ['kl', 'kemiringan', 'kelas', 'keterangan', 'lereng', 'slope', 'gridcode', 'grid_code', 'value']);
+        
+        if (km === "-") {
+            for (let key in props) {
+                let k = key.toLowerCase();
+                let v = String(props[key]);
+                // PERBAIKAN: Abaikan kolom warna dan data yang berbau hex code (dimulai dengan #)
+                if (!['id', 'gid', 'luas', 'objectid', 'warna', 'color', 'fill'].includes(k) && props[key] !== null && !v.startsWith('#')) {
+                    km = props[key];
+                    break;
+                }
+            }
+        }
+
+        if (!km || km === "-") return `<b>⛰️ Kemiringan Lereng</b><br>Nilai: <b>Tidak Terdeteksi</b>`;
+
+        let angka = parseFloat(km.toString().replace('%','').replace(',','.'));
+        let tampil = isNaN(angka) ? km : `${angka.toFixed(1)}%`;
+        return `<b>⛰️ Kemiringan Lereng</b><br>Nilai: <b>${tampil}</b>`;
+    }
+    if (namaLayer === 'pola_ruang') {
+        return `<b>🗺️ Rencana Pola Ruang</b><br>Zona: ${cariData(props, ['namobj','zona','pola_ruang','remark'])}`;
+    }
+    if (namaLayer === 'kesesuaian_lahan') {
+        return `<b>🍌 Kesesuaian Lahan Pisang</b><br>Kelas: <b>${cariData(props, ['suai_lahan','kesesuaian','kelas'])}</b>`;
+    }
+    return "";
+}
+
+// 5. LOAD LAYER 
+async function loadLayer(namaLayer) {
+    try {
+        const response = await fetch(`http://localhost:8000/layer/${namaLayer}/geojson`);
+        const data = await response.json();
+
+        var geojsonLayer = L.geoJSON(data, {
+            style: function(feature) {
+                let warna, opacity = 0.55, borderColor = '#444', borderWeight = 1;
+
+                switch (namaLayer) {
+                    case 'kesesuaian_lahan':
+                        warna = warnaKesesuaian(feature.properties.suai_lahan || '');
+                        opacity = 0.65;
+                        break;
+                    case 'curah_hujan':
+                        warna = warnaCurahHujan(feature.properties);
+                        borderColor = '#1d3557';
+                        break;
+                    case 'kemiringan':
+                        warna = warnaKemiringan(feature.properties);
+                        borderColor = '#8b4513';
+                        break;
+                    case 'pola_ruang':
+                        warna = warnaPolaruang(feature.properties);
+                        borderColor = '#2d6a2d';
+                        break;
+                    case 'wilayah':
+                        warna = warnaWilayah(feature.properties);
+                        opacity = 0.4; // Agar warna pastel desa terlihat transparan
+                        borderColor = '#3388ff';
+                        borderWeight = 1.5;
+                        break;
+                    default:
+                        warna = '#cccccc';
+                }
+                return { color: borderColor, weight: borderWeight, fillColor: warna, fillOpacity: opacity };
+            },
+            onEachFeature: function(feature, layer) {
+                let teks = buatTeksTooltip(namaLayer, feature.properties);
+                if (teks) layer.bindTooltip(teks, { sticky: true, className: 'custom-tooltip' });
+
+                layer.on({
+                    mouseover: function(e) {
+                        e.target.setStyle({ weight: 3, fillOpacity: 0.85, color: '#000' });
+                        e.target.bringToFront();
+                    },
+                    mouseout: function(e) { geojsonLayer.resetStyle(e.target); }
+                });
+            }
+        });
+
+        let label = namaLayer.replace(/_/g, ' ').toUpperCase();
+        layerControl.addOverlay(geojsonLayer, label);
+        if (namaLayer === 'kesesuaian_lahan') geojsonLayer.addTo(map);
+
+    } catch (error) {
+        console.error("Gagal memuat layer:", namaLayer, error);
+    }
+}
+
+loadLayer('wilayah');
+loadLayer('curah_hujan');
+loadLayer('kemiringan');
+loadLayer('pola_ruang');
+loadLayer('kesesuaian_lahan');
+
+// 6. KLIK PETA → Info Popup
+let isDrawing = false;
+map.on('draw:drawstart', function() { isDrawing = true; });
+map.on('draw:drawstop',  function() { setTimeout(() => { isDrawing = false; }, 200); });
+
+map.on('click', async function(e) {
+    if (isDrawing) return;
+
+    const panel = document.getElementById('panel-info-detail');
+    document.getElementById('info-konten').innerHTML = "<i>Menganalisis koordinat...</i>";
+    panel.style.display = 'block';
+
+    try {
+        const res = await fetch(`http://localhost:8000/suitability?lat=${e.latlng.lat}&lon=${e.latlng.lng}`);
+        const resData = await res.json();
+
+        if (resData.status === "success" && Object.keys(resData.data).length > 0) {
+            const d = resData.data;
+
+            const desa       = cariData(d.wilayah,        ['desa','kelurahan','wadmkd','namobj']);
+            const kecamatan  = cariData(d.wilayah,        ['kecamatan','wadmkc','wadmkk']);
+            const curahHujan = cariData(d.curah_hujan,    ['curah_hujan','ch','kelas','keterangan']);
+            const kesesuaian = cariData(d.kesesuaian_lahan, ['suai_lahan','kesesuaian','kelas']);
+            const pembatas   = cariData(d.kesesuaian_lahan, ['pembatas','faktor_pembatas']);
+            const polaRuang  = cariData(d.pola_ruang,     ['namobj','zona','pola_ruang','remark']);
+
+            let kemiringanTampil = "-";
+            if (d.kemiringan) {
+                kemiringanTampil = d.kemiringan.kemiringan_persen
+                    || cariData(d.kemiringan, ['kl', 'kemiringan','lereng','slope','kelas', 'gridcode', 'value']);
+                
+                if (kemiringanTampil === "-") {
+                    for (let key in d.kemiringan) {
+                        let k = key.toLowerCase();
+                        let v = String(d.kemiringan[key]);
+                        // PERBAIKAN: Abaikan kolom warna dan data hex code
+                        if (!['id', 'gid', 'kemiringan_persen', 'luas', 'warna', 'color', 'fill'].includes(k) && d.kemiringan[key] !== null && !v.startsWith('#')) {
+                            kemiringanTampil = d.kemiringan[key];
+                            break;
+                        }
+                    }
+                }
+
+                let angka = parseFloat(String(kemiringanTampil).replace('%','').replace(',','.'));
+                if (!isNaN(angka) && !String(kemiringanTampil).includes('%')) {
+                    kemiringanTampil = `${angka.toFixed(1)}%`;
+                }
+            }
+
+            document.getElementById('info-konten').innerHTML = `
+                <div class="baris-data"><span class="label-data">Desa / Kel.</span><span class="nilai-data">${desa}</span></div>
+                <div class="baris-data"><span class="label-data">Kecamatan</span><span class="nilai-data">${kecamatan}</span></div>
+                <hr style="border:0.5px dashed #ccc; margin:8px 0;">
+                <div class="baris-data"><span class="label-data">Curah Hujan</span><span class="nilai-data">${curahHujan}</span></div>
+                <div class="baris-data"><span class="label-data">Kemiringan</span><span class="nilai-data">${kemiringanTampil}</span></div>
+                <div class="baris-data"><span class="label-data">Pola Ruang</span><span class="nilai-data">${polaRuang}</span></div>
+                <hr style="border:0.5px dashed #ccc; margin:8px 0;">
+                <div class="baris-data"><span class="label-data">Kesesuaian</span>
+                    <span class="nilai-data" style="color:#28a745; font-size:14px;">${kesesuaian}</span>
+                </div>
+                <div class="baris-data"><span class="label-data">Pembatas</span>
+                    <span class="nilai-data" style="color:#dc3545;">${pembatas}</span>
+                </div>
+            `;
+        } else {
+            document.getElementById('info-konten').innerHTML = "Tidak ada data spasial di koordinat ini.";
+        }
+    } catch (err) {
+        document.getElementById('info-konten').innerHTML = "Gagal memuat data dari server.";
+    }
+});
+
+// 7. DRAW POLYGON → Analisis Luas Area
+let myChartArea = null;
+
+map.on(L.Draw.Event.CREATED, async function(event) {
+    drawnItems.addLayer(event.layer);
+
+    document.getElementById('panel-analisis-luas').style.display = 'block';
+    document.getElementById('hasil-analisis').innerHTML = "Mengkalkulasi luas...";
+    document.getElementById('tempat-tombol-csv').innerHTML = "";
+    if (myChartArea) myChartArea.destroy();
+
+    try {
+        const response = await fetch('http://localhost:8000/analyze', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ geometry: event.layer.toGeoJSON().geometry })
+        });
+        const result = await response.json();
+
+        if (result.status === "success" && result.analisis.length > 0) {
+            let html = "";
+            let csv  = "data:text/csv;charset=utf-8,Kelas Kesesuaian,Luas (m²)\n";
+            let labels = [], dataArr = [], colors = [];
+
+            result.analisis.forEach(item => {
+                html += `<div class="baris-data">
+                    <span class="label-data">${item.kelas}</span>
+                    <span class="nilai-data" style="color:#28a745;">${item.luas_m2.toLocaleString('id-ID')} m²</span>
+                </div>`;
+                csv += `${item.kelas},${item.luas_m2}\n`;
+                labels.push(item.kelas);
+                dataArr.push(item.luas_m2);
+                colors.push(warnaKesesuaian(item.kelas));
+            });
+
+            document.getElementById('hasil-analisis').innerHTML = html;
+
+            const ctx = document.getElementById('grafikLuas').getContext('2d');
+            myChartArea = new Chart(ctx, {
+                type: 'doughnut',
+                data: { labels, datasets: [{ data: dataArr, backgroundColor: colors }] },
+                options: {
+                    responsive: true, maintainAspectRatio: false,
+                    plugins: { legend: { position: 'right', labels: { boxWidth: 12, font: { size: 10 } } } }
+                }
+            });
+
+            const encoded = encodeURI(csv);
+            document.getElementById('tempat-tombol-csv').innerHTML =
+                `<a href="${encoded}" download="analisis_luas_pisang.csv"
+                    class="btn-utama" style="display:block;text-align:center;text-decoration:none;margin-top:12px;background:#17a2b8;">
+                    📥 Download Laporan (CSV)
+                 </a>`;
+        } else {
+            document.getElementById('hasil-analisis').innerHTML = "Area di luar zona lahan.";
+        }
+    } catch (err) {
+        document.getElementById('hasil-analisis').innerHTML = "Kesalahan sistem.";
+    }
+});
+
+// 8. DASHBOARD STATISTIK KESELURUHAN
+let chartStatistik = null;
+
+async function muatStatistik() {
+    try {
+        const res  = await fetch('http://localhost:8000/statistik-kesesuaian');
+        const data = await res.json();
+        if (data.status !== "success") return;
+
+        const stat   = data.statistik;
+        const labels = stat.map(s => s.kelas);
+        const values = stat.map(s => (s.luas_m2 / 1_000_000).toFixed(2)); 
+        const colors = stat.map(s => warnaKesesuaian(s.kelas));
+
+        let html = stat.map(s => `
+            <div class="baris-data">
+                <span class="label-data" style="display:flex;align-items:center;">
+                    <i class="ikon-legenda" style="background:${warnaKesesuaian(s.kelas)};"></i>${s.kelas}
+                </span>
+                <span class="nilai-data">${(s.luas_m2/1e6).toFixed(2)} km²</span>
+            </div>`).join('');
+        document.getElementById('tabel-statistik').innerHTML = html;
+
+        if (chartStatistik) chartStatistik.destroy();
+        const ctx = document.getElementById('grafikStatistik').getContext('2d');
+        chartStatistik = new Chart(ctx, {
+            type: 'bar',
+            data: {
+                labels,
+                datasets: [{
+                    label: 'Luas (km²)',
+                    data: values,
+                    backgroundColor: colors,
+                    borderColor: colors.map(c => c),
+                    borderWidth: 1
+                }]
+            },
+            options: {
+                responsive: true, maintainAspectRatio: false,
+                plugins: { legend: { display: false } },
+                scales: {
+                    y: { beginAtZero: true, title: { display: true, text: 'km²', font: { size: 10 } } }
+                }
+            }
+        });
+    } catch (err) {
+        document.getElementById('tabel-statistik').innerHTML = "<i style='color:#dc3545;'>Gagal memuat statistik.</i>";
+    }
+}
+muatStatistik();
+
+// 9. TOMBOL REKOMENDASI LAHAN
+var rekomendasiLayer;
+
+async function tampilkanRekomendasi() {
+    let btn = document.getElementById("btn-rekomendasi");
+    btn.innerHTML = "⏳ Memproses...";
+    btn.style.background = "#ffc107";
+    btn.style.color = "black";
+
+    try {
+        const response = await fetch('http://localhost:8000/rekomendasi');
+        const data     = await response.json();
+
+        if (rekomendasiLayer) {
+            map.removeLayer(rekomendasiLayer);
+            layerControl.removeLayer(rekomendasiLayer);
+        }
+
+        rekomendasiLayer = L.geoJSON(data, {
+            style: { color: '#000', weight: 2, fillColor: '#ffff00', fillOpacity: 0.75 },
+            onEachFeature: function(feature, layer) {
+                let p = feature.properties;
+                layer.bindTooltip(
+                    `<b>🌟 Rekomendasi Lahan S1</b><br>
+                     Kesesuaian: <b>${p.kesesuaian || '-'}</b><br>
+                     Pola Ruang: ${p.pola_ruang || '-'}<br>
+                     Curah Hujan: ${p.curah_hujan || '-'}<br>
+                     Kemiringan: ${p.kemiringan || '-'}`,
+                    { sticky: true, className: 'custom-tooltip' }
+                );
+                layer.on('mouseover', function(e) { e.target.setStyle({ weight: 4, color: '#000' }); e.target.bringToFront(); });
+                layer.on('mouseout',  function(e) { rekomendasiLayer.resetStyle(e.target); });
+            }
+        }).addTo(map);
+
+        layerControl.addOverlay(rekomendasiLayer, "🌟 REKOMENDASI LAHAN S1");
+
+        if (rekomendasiLayer.getLayers().length > 0) {
+            map.fitBounds(rekomendasiLayer.getBounds());
+            btn.innerHTML = "✅ Rekomendasi Terpetakan";
+            btn.style.background = "#17a2b8";
+            btn.style.color = "white";
+        } else {
+            btn.innerHTML = "⚠️ Tidak Ada Hasil";
+            btn.style.background = "#6c757d";
+            btn.style.color = "white";
+        }
+    } catch (error) {
+        btn.innerHTML = "❌ Gagal Terhubung";
+        btn.style.background = "#dc3545";
+        btn.style.color = "white";
+    }
+}
+
+var alihFungsiLayer;
+async function tampilkanAlihFungsi() {
+    let btn = document.getElementById("btn-alih-fungsi");
+    btn.innerHTML = "⏳ Memproses..."; btn.style.background = "#e67e22";
+
+    try {
+        const response = await fetch('http://localhost:8000/alih-fungsi');
+        const data = await response.json();
+
+        if (alihFungsiLayer) { map.removeLayer(alihFungsiLayer); layerControl.removeLayer(alihFungsiLayer); }
+
+        alihFungsiLayer = L.geoJSON(data, {
+            style: { color: '#d35400', weight: 2, fillColor: '#e67e22', fillOpacity: 0.6 },
+            onEachFeature: function(feature, layer) {
+                let p = feature.properties;
+                layer.bindTooltip(`<b>🔄 Potensi Alih Fungsi</b><br>Kesesuaian: <b>${p.kesesuaian}</b><br>Tata Ruang Saat Ini: ${p.pola_ruang}`, { sticky: true, className: 'custom-tooltip' });
+                layer.on('mouseover', function(e) { e.target.setStyle({ weight: 4, color: '#000' }); e.target.bringToFront(); });
+                layer.on('mouseout', function(e) { alihFungsiLayer.resetStyle(e.target); });
+            }
+        }).addTo(map);
+
+        layerControl.addOverlay(alihFungsiLayer, "🔄 POTENSI ALIH FUNGSI");
+
+        if (alihFungsiLayer.getLayers().length > 0) {
+            map.fitBounds(alihFungsiLayer.getBounds());
+            btn.innerHTML = "✅ Alih Fungsi Terpetakan"; btn.style.background = "#d35400";
+        } else {
+            btn.innerHTML = "⚠️ Tidak Ada Hasil"; btn.style.background = "#6c757d";
+        }
+    } catch (error) { btn.innerHTML = "❌ Gagal"; btn.style.background = "#dc3545"; }
+}
+
+</script>
+</body>
+</html>
